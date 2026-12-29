@@ -39,8 +39,10 @@ DHCP_TIMEOUT="${DHCP_TIMEOUT:-300}"
 OUR_REQUIRED=( manila-ssh vm manila-ubuntu-minimal dhcp-all-interfaces )
 OUR_OPTIONAL=( ubuntu-nfs ubuntu-cifs )
 
-if [[ ! "$VERSION" =~ ^[0-9]{4}\.[0-9]+$ ]]; then
-  echo "::error::version '$VERSION' is not an OpenStack series (YYYY.N)" >&2
+# A -rN suffix is a rebuild of the same series ("2026.2-r1").
+SERIES="${VERSION%-r*}"
+if [[ ! "$SERIES" =~ ^[0-9]{4}\.[0-9]+$ ]]; then
+  echo "::error::version '$VERSION' is not <OpenStack series>[-rN] (YYYY.N)" >&2
   exit 1
 fi
 if [[ "$MANILA_USER" != "manila" ]]; then
@@ -62,14 +64,14 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
 UC_BASE="https://opendev.org/openstack/requirements/raw/branch"
 UPPER_CONSTRAINTS_URL="${UPPER_CONSTRAINTS_URL:-}"
 if [[ -z "$UPPER_CONSTRAINTS_URL" ]]; then
-  for ref in "stable/${VERSION}" "unmaintained/${VERSION}" "master"; do
+  for ref in "stable/${SERIES}" "unmaintained/${SERIES}" "master"; do
     if curl -fsSI "${UC_BASE}/${ref}/upper-constraints.txt" >/dev/null 2>&1; then
       UPPER_CONSTRAINTS_URL="${UC_BASE}/${ref}/upper-constraints.txt"
       break
     fi
   done
   if [[ -z "$UPPER_CONSTRAINTS_URL" ]]; then
-    echo "::error::no upper-constraints found for ${VERSION}" >&2
+    echo "::error::no upper-constraints found for ${SERIES}" >&2
     exit 1
   fi
 fi
