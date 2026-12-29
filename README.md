@@ -35,7 +35,7 @@ control plane component**: Manila boots it, tenants never do.
 | **User** | `manila`, SSH key only (fetched from the metadata service), passwordless `sudo` |
 | **Services** | `nfs-kernel-server`, Samba `smbd` (registry configuration, managed by Manila through `net conf`), `qemu-guest-agent` |
 | **Format** | qcow2, x86_64, `manila-service-image-<series>-amd64.qcow2` |
-| **Version** | OpenStack series, e.g. `2026.2` ([all versions](https://images.openimages.cloud/manila-service-image/versions.json)) |
+| **Version** | OpenStack series, e.g. `2026.2`, with `-rN` for a rebuild with fresh packages (`2026.2-r1`) ([all versions](https://images.openimages.cloud/manila-service-image/versions.json)) |
 
 | OpenStack series | Codename | Manila branch | Status here |
 |---|---|---|---|
@@ -147,7 +147,9 @@ authentication refused.
 ## How releases happen
 
 1. Every day at 07:20 UTC a watcher looks for a new Manila `stable/YYYY.N` branch and opens a
-   pull request that bumps [`VERSION`](VERSION).
+   pull request that bumps [`VERSION`](VERSION). Once the published build is
+   over 30 days old, it proposes a rebuild of the same version with fresh packages, named `-rN`
+   (`2026.2-r1`).
 2. Merging it is all it takes: the release is tagged, built, signed and published, then
    `latest/` and the [catalog](https://openimages.cloud/images/) move to it.
 3. An older series can be rebuilt with `release.yml` (`workflow_dispatch`, `version` input):
