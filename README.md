@@ -138,13 +138,14 @@ OpenStack runtime contract does not apply. Each release is:
 - validated after publication from the CDN: `MANIFEST.json` and its required keys, sidecar
   files, cache headers, size limit, and `cosign verify-blob` on the downloaded file;
 - booted in QEMU/KVM as Manila boots it ([`test/`](test)): the key pair comes from a metadata
-  service. It checks the SSH login of `manila`, `sudo`, locked passwords, a directory exported
-  over NFS then mounted, read and written, and a share added to the Samba registry.
+  service. It checks the SSH login of `manila`, `sudo` and locked passwords, then creates an NFS
+  and a CIFS share with the commands of the generic driver. A client outside the instance must be
+  refused without an access rule, then read and write both shares.
 
 If the boot test fails, the version stays published under its own number but `latest/` does not
 move. The same test runs on dry runs (`release.yml` with `publish: false`).
 
-Not covered: a CIFS client session and IPv6.
+Not covered: a complete Manila control plane, CIFS access by user, and IPv6.
 
 ## How releases happen
 
