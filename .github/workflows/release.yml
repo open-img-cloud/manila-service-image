@@ -74,15 +74,44 @@ jobs:
       build_container: 'ubuntu:24.04'
       verify_builder: false
       publish: ${{ inputs.publish == true || github.event_name == 'push' }}
-      sync_latest: ${{ needs.resolve-version.outputs.is_latest == 'true' }}
+      sync_latest: false   # latest/ moves in the promote job, once the image has booted
       # Azure Ubuntu mirror, next to the GitHub-hosted runners: archive.ubuntu.com
       # served small packages in tens of seconds on 2026-11-23. A healthy build
       # takes under 10 minutes: a stuck fetch fails after 30.
       dib_distribution_mirror: http://azure.archive.ubuntu.com/ubuntu
       build_timeout_minutes: 30
-      # No runtime_smoke_login_user: this is a Manila service image, not a
-      # general-purpose VM. It has no cloud-init (manila-ssh fetches the key
-      # of the `manila` user from the metadata service), keeps a fixed
-      # hostname and does not grow its root disk, so the generic OpenStack
-      # smoke contract does not apply. See README, "Testing".
+      # No runtime_smoke_login_user: the shared OpenStack contract is for general-purpose VMs.
+      # The boot-test job below checks what the service needs instead.
+    secrets: inherit
+
+  # Boot the image as Manila boots it, and use its file servers (test/). Also runs on a
+  # dry run (publish: false). A job of its own: "Re-run failed jobs" tests the same file again
+  # and does not rebuild or republish anything.
+  boot-test:
+    name: Boot test
+    needs: [resolve-version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+      - name: Fetch the image built by this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: manila-service-image-${{ needs.resolve-version.outputs.version }}
+          path: image
+      - name: Boot and check
+        uses: open-img-cloud/.github/actions/boot-service-image@main
+        with:
+          image: image/manila-service-image-${{ needs.resolve-version.outputs.version }}-amd64.qcow2
+          login_user: manila
+          check_script: test/check.sh
+
+  # latest/ only follows the newest series, and only an image that passed its boot test.
+  promote:
+    needs: [resolve-version, build, boot-test]
+    if: ${{ (inputs.publish == true || github.event_name == 'push') && needs.resolve-version.outputs.is_latest == 'true' }}
+    uses: open-img-cloud/.github/.github/workflows/promote-latest.yml@main
+    with:
+      os_name: manila-service-image
+      version: ${{ needs.resolve-version.outputs.version }}
     secrets: inherit
