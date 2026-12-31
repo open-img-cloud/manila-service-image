@@ -130,19 +130,21 @@ Ubuntu minimal plus the elements `manila-ssh`, `vm`, `dhcp-all-interfaces`, `ubu
 
 ## How it is validated
 
-This image is **not boot-tested** by openimages.cloud: it has no cloud-init, keeps a fixed
-hostname and does not grow its root disk, so the shared OpenStack runtime contract does not
-apply. Each release is:
+It has no cloud-init, keeps a fixed hostname and does not grow its root disk, so the shared
+OpenStack runtime contract does not apply. Each release is:
 
 - built from the pinned elements, with a guard against upstream element drift;
 - checksummed and signed with Sigstore cosign (keyless);
 - validated after publication from the CDN: `MANIFEST.json` and its required keys, sidecar
-  files, cache headers, size limit, and `cosign verify-blob` on the downloaded file.
+  files, cache headers, size limit, and `cosign verify-blob` on the downloaded file;
+- booted in QEMU/KVM as Manila boots it ([`test/`](test)): the key pair comes from a metadata
+  service. It checks the SSH login of `manila`, `sudo`, locked passwords, a directory exported
+  over NFS then mounted, read and written, and a share added to the Samba registry.
 
-Planned check, closer to what Manila does: boot it with a Nova key pair, SSH in as `manila`
-with that key, then assert `sudo -n true`, an empty or locked password (`passwd -S manila`),
-`nfs-kernel-server` and `smbd` active, `exportfs` and `net conf list` working, and password
-authentication refused.
+If the boot test fails, the version stays published under its own number but `latest/` does not
+move. The same test runs on dry runs (`release.yml` with `publish: false`).
+
+Not covered: a CIFS client session and IPv6.
 
 ## How releases happen
 
