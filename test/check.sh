@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# What Manila's generic driver does on its service instance: log in with the key pair, export a
-# directory over NFS, add a CIFS share to the Samba registry. The SSH login itself proves that
-# the image fetched the key from the metadata service: it has no other way to get it.
+# Stands in for Manila's generic driver, which has no agent: it logs in with the key pair and
+# runs commands. Creates an NFS and a CIFS share, and uses them from the runner, as a client does.
+# The SSH login itself proves that the image fetched the key from the metadata service: it has no
+# other way to get it.
 set -euo pipefail
 
 fail() {
@@ -21,20 +22,58 @@ until guest 'systemctl is-active --quiet nfs-server smbd'; do
   sleep 3
 done
 
-guest 'set -e
-  sudo mkdir -p /shares/oic /mnt/oic
-  echo written-by-the-server | sudo tee /shares/oic/file >/dev/null
-  sudo exportfs -o rw,no_subtree_check,no_root_squash 127.0.0.1:/shares/oic
-  sudo mount -t nfs 127.0.0.1:/shares/oic /mnt/oic
-  grep -qx written-by-the-server /mnt/oic/file
-  echo written-by-the-client | sudo tee /mnt/oic/file >/dev/null
-  sudo umount /mnt/oic
-  grep -qx written-by-the-client /shares/oic/file' || fail "NFS export, mount, read or write failed"
-echo "NFS share exported, mounted, read and written"
+# From here on, the runner is the client of the shares. The instance sees it at 169.254.169.1.
+client=169.254.169.1
+monitor hostfwd_add net0 tcp:127.0.0.1:20490-:2049
+monitor hostfwd_add net0 tcp:127.0.0.1:4450-:445
+if ! command -v mount.nfs4 >/dev/null || ! command -v smbclient >/dev/null; then
+  { sudo apt-get -q update && sudo apt-get -qy install nfs-common smbclient; } >/dev/null
+fi
+mnt="$WORK_DIR/mnt"
+mkdir -p "$mnt"
+trap 'sudo umount -lf "$mnt" 2>/dev/null || true' EXIT
+mount_nfs() {
+  sudo mount -t nfs4 -o port=20490,soft,timeo=100,retry=0 127.0.0.1:/shares/oic "$mnt"
+}
+smb() {  # smb <command>: anonymous session, as with access rules by IP address
+  smbclient //127.0.0.1/oic -p 4450 -N -c "$1" 2>&1
+}
 
 guest 'set -e
+  sudo mkdir -p /shares/oic
+  sudo chmod 777 /shares/oic
+  echo written-by-the-server | sudo tee /shares/oic/file >/dev/null'
+
+# NFS: an access rule for another address first, then for the client.
+guest 'sudo exportfs -o rw,no_subtree_check,no_root_squash 192.0.2.1:/shares/oic' || fail "exportfs failed"
+if mount_nfs 2>/dev/null; then
+  fail "NFS: a client without an access rule can mount the share"
+fi
+guest "sudo exportfs -o rw,no_subtree_check,no_root_squash $client:/shares/oic
+  sudo cp /var/lib/nfs/etab /etc/exports && sudo exportfs -a" || fail "exportfs failed"
+mount_nfs || fail "NFS: the client cannot mount the share"
+grep -qx written-by-the-server "$mnt/file" || fail "NFS: the client cannot read"
+echo written-over-nfs | sudo tee "$mnt/nfs" >/dev/null || fail "NFS: the client cannot write"
+sudo umount "$mnt"
+guest 'grep -qx written-over-nfs /shares/oic/nfs' || fail "NFS: what the client wrote is lost"
+echo "NFS: share mounted, read and written by the client, refused without an access rule"
+
+# CIFS: the same, with the calls of the driver to the Samba registry.
+guest 'set -e
   sudo net conf addshare oic /shares/oic writeable=y guest_ok=y
+  sudo net conf setparm oic browseable yes
+  sudo net conf setparm oic "create mask" 0755
+  sudo net conf setparm oic "hosts deny" 0.0.0.0/0
   sudo net conf setparm oic "hosts allow" 127.0.0.1
-  sudo net conf list | grep -qx "\[oic\]"
-  sudo net conf delshare oic 2>/dev/null' || fail "the Samba registry does not take a share"
-echo "CIFS share added to the Samba registry and removed"
+  sudo net conf setparm oic "read only" no
+  sudo smbcontrol all reload-config' || fail "the Samba registry does not take a share"
+if out=$(smb ls); then
+  fail "CIFS: a client without an access rule can open the share: $out"
+fi
+guest "sudo net conf setparm oic 'hosts allow' '127.0.0.1 $client' && sudo smbcontrol all reload-config" ||
+  fail "the Samba registry does not take an access rule"
+out=$(smb "get file $WORK_DIR/file; put $WORK_DIR/file cifs") || fail "CIFS: the client cannot read or write: $out"
+grep -qx written-by-the-server "$WORK_DIR/file" || fail "CIFS: the client reads something else: $out"
+guest 'grep -qx written-by-the-server /shares/oic/cifs' || fail "CIFS: what the client wrote is lost"
+guest 'sudo net conf delshare oic 2>/dev/null' || fail "the share cannot be removed from the Samba registry"
+echo "CIFS: share opened, read and written by the client, refused without an access rule"
